@@ -1,8 +1,0 @@
-{
-  "name": "skill-medusa-mcp",
-  "version": "1.0.0",
-  "description": "Claude Skill wrapper for medusa-mcp MCP server",
-  "scripts": {
-    "setup": "pip install mcp"
-  }
-}

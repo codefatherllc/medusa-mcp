@@ -1,54 +1,27 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import MedusaStoreService from "./services/medusa-store";
-import MedusaAdminService from "./services/medusa-admin";
+import { ConfigError, loadHttpConfig, loadStdioConfig } from "./config.js";
+import { createStore } from "./auth/store.js";
+import { createApp } from "./http.js";
+import { loadCatalog } from "./oas.js";
+import { runStdio } from "./stdio.js";
 
 async function main(): Promise<void> {
-    console.error("Starting Medusa Store MCP Server...");
-    const medusaStoreService = new MedusaStoreService();
-    const medusaAdminService = new MedusaAdminService();
-    let tools = [];
-    try {
-        await medusaAdminService.init();
-
-        tools = [
-            ...medusaStoreService.defineTools(),
-            ...medusaAdminService.defineTools()
-        ];
-    } catch (error) {
-        console.error("Error initializing Medusa Admin Services:", error);
-        tools = [...medusaStoreService.defineTools()];
+    const catalog = loadCatalog();
+    if (process.argv.includes("--stdio")) {
+        return runStdio(loadStdioConfig(process.env), catalog);
     }
-
-    const server = new McpServer(
-        {
-            name: "Medusa Store MCP Server",
-            version: "1.0.0"
-        },
-        {
-            capabilities: {
-                tools: {}
-            }
-        }
-    );
-
-    tools.forEach((tool) => {
-        server.tool(
-            tool.name,
-            tool.description,
-            tool.inputSchema,
-            tool.handler
-        );
+    const config = loadHttpConfig(process.env);
+    const store = createStore(config.redisUrl);
+    const server = createApp(config, store, catalog).listen(config.port, () => {
+        console.log(`${config.serverName} MCP listening on :${config.port} as ${config.publicUrl}`);
     });
-
-    const transport = new StdioServerTransport();
-    console.error("Connecting server to transport...");
-    await server.connect(transport);
-
-    console.error("Medusajs MCP Server running on stdio");
+    process.on("SIGTERM", () => {
+        server.close(() => {
+            store.close().finally(() => process.exit(0));
+        });
+    });
 }
 
-main().catch((error) => {
-    console.error("Fatal error in main():", error);
+main().catch((error: unknown) => {
+    console.error(error instanceof ConfigError ? `Configuration error: ${error.message}` : error);
     process.exit(1);
 });

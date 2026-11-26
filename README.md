@@ -1,222 +1,92 @@
-[![MseeP.ai Security Assessment Badge](https://mseep.net/pr/sgfgov-medusa-mcp-badge.png)](https://mseep.ai/app/sgfgov-medusa-mcp)
+# medusa-mcp
 
+An MCP server for the [Medusa](https://medusajs.com) v2 Admin and Store REST APIs. It runs as a remote server with OAuth 2.1 sign-in against Medusa admin accounts (for claude.ai and Claude Code), or locally over stdio.
 
-# `medusa-mcp`
+Forked from [SGFGOV/medusa-mcp](https://github.com/SGFGOV/medusa-mcp), maintained at [codefatherllc/medusa-mcp](https://github.com/codefatherllc/medusa-mcp). The upstream implementation was rewritten: it only supported stdio, dropped query parameters, called most admin routes with literal `{id}` placeholders and sent empty request bodies.
 
-## Overview
+## Tools
 
-`medusa-mcp` is a **Model Context Protocol (MCP) server** designed for integration with the Medusa JavaScript SDK. It provides a scalable backend layer for managing and interacting with Medusa’s data models, enabling automation, orchestration, and intelligent service extensions.
+Four generic tools instead of one per route (the full API would be ~165 KB of tool definitions):
 
----
+| Tool | Purpose | Hint |
+| --- | --- | --- |
+| `search_operations` | Keyword search over all Admin and Store operations; empty query lists tags | read-only |
+| `describe_operation` | Parameters (summarised) and dereferenced request body schema for one operation | read-only |
+| `run_query` | Run a GET operation, by `operation_id` or raw `path` | read-only |
+| `run_mutation` | Run a POST or DELETE operation, by `operation_id` or raw `path` + `method` | destructive |
 
-## 🧩 What is an MCP Server?
+Operation ids are namespaced: `AdminGetProducts`, `StoreGetProducts`. A raw `path` must start with `/admin/` or `/store/`, so custom routes work too. Reads and writes are separate tools so a client can auto-approve `run_query` and confirm `run_mutation`.
 
-An **MCP server** is a modular, extensible backend that:
+Admin calls use the signed-in user's Medusa JWT. Store calls send `x-publishable-api-key` (the `publishable_key` input, else `MEDUSA_PUBLISHABLE_KEY`). Responses over 100 000 characters are truncated. Every call is audit-logged (time, user, tool, method, path, status, duration); query values and bodies are never logged.
 
-- Enables **real-time service orchestration**
-- Supports **standardized, high-throughput communication**
-- Acts as a **bridge between AI/automation tools and real-world systems**
+## How auth works (http mode)
 
-These servers are used in areas like AI, IoT, and enterprise software to connect various services and automate tasks using standardized protocols like JSON-RPC.
+The server is both OAuth resource server and authorization server, using the MCP SDK's handlers.
 
-### 🔑 Key Features
+1. The client POSTs to the MCP endpoint, gets `401` with a `resource_metadata` link and discovers the endpoints (`/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`), then registers itself (dynamic client registration).
+2. The user is sent to `/authorize`, which shows a sign-in page. The email and password are checked against Medusa (`POST /auth/user/emailpass`), so only Medusa admin users can sign in.
+3. The server issues its own opaque access token (1 hour) and refresh token (30 days, rotated on every use). Tokens are stored hashed. The user's Medusa JWT stays server-side in a "grant".
+4. On each request the server loads the grant and calls Medusa with that user's JWT, refreshing it (`/auth/token/refresh`) once it is past half its lifetime.
 
-- **Modular Architecture** – Composable services for flexibility  
-- **High Efficiency** – Optimized for speed and scale  
-- **Extensible Design** – Add new capabilities easily  
-- **Cross-Environment Deployment** – Cloud, on-prem, or hybrid  
-- **AI-Ready Interfaces** – Integrate LLMs and tools seamlessly  
+State lives in Redis when `REDIS_URL` is set, otherwise in memory (lost on restart, everyone signs in again). MCP requests are stateless: a fresh server and transport per request.
 
-### 🧠 Role in AI Systems
+## Configuration
 
-MCP servers allow AI agents to:
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `MEDUSA_BACKEND_URL` | `http://localhost:9000` | Medusa base URL |
+| `MEDUSA_PUBLISHABLE_KEY` | - | Default key for `/store/` calls |
+| `MCP_PUBLIC_URL` | - | Required in http mode. Public URL of the MCP endpoint, e.g. `https://example.com/mcp`. Resource URL and OAuth issuer. https unless localhost |
+| `PORT` | `3000` | |
+| `REDIS_URL` | - | Token and client store; in-memory if unset |
+| `MCP_ALLOWED_REDIRECT_HOSTS` | `claude.ai,claude.com,localhost,127.0.0.1` | Hostnames allowed in client redirect URIs (exact match; https only, http for loopback) |
+| `MCP_SERVER_NAME` | `Medusa` | Shown on the sign-in page and in discovery |
+| `MEDUSA_USERNAME` / `MEDUSA_PASSWORD` | - | stdio mode only |
 
-- Access real-time data from APIs, files, or databases  
-- Automate business processes (e.g., order fulfillment, pricing updates)  
-- Interact with external services in a secure and controlled way  
+## Running
 
----
+```sh
+npm ci && npm run build
 
+# http (OAuth)
+MEDUSA_BACKEND_URL=http://localhost:9000 MCP_PUBLIC_URL=http://localhost:3000/mcp node dist/index.js
 
+# stdio (local, signs in with MEDUSA_USERNAME / MEDUSA_PASSWORD)
+MEDUSA_USERNAME=admin@example.com MEDUSA_PASSWORD=... node dist/index.js --stdio
 
-
-
-
----
-
-## 🚀 Medusa JS + MCP
-
-Using `medusa-mcp`, Medusa JS can:
-
-- Automate workflows (e.g., inventory or pricing adjustments)
-- Connect with external tools (email, analytics, etc.)
-- Use AI agents to analyze trends and trigger actions  
-- Enable scalable, modular architecture for commerce platforms
-
----
-
-## ✨ Features
-
-- ✅ **Model Context Protocol (MCP)** support  
-- 📈 **Scalable** infrastructure  
-- 🧱 **Extensible** plugin architecture  
-- 🔗 **Integrated** with Medusa JS SDK  
-
----
-
-## 🛠️ Installation
-
-Clone the repository and install dependencies:
-
-```bash
-npm install
+# docker
+docker build -t medusa-mcp .
+docker run -p 3000:3000 -e MEDUSA_BACKEND_URL=... -e MCP_PUBLIC_URL=https://example.com/mcp -e REDIS_URL=redis://... medusa-mcp
 ```
 
-Build the project:
+Run it behind a reverse proxy that forwards the `/mcp` prefix and the `/.well-known/oauth-*/mcp` paths. `GET /healthz` is for health checks and should not be routed publicly.
 
-```bash
-npm run build
+Stdio client config:
+
+```json
+{ "mcpServers": { "medusa": { "command": "node", "args": ["/path/to/dist/index.js", "--stdio"], "env": { "MEDUSA_BACKEND_URL": "http://localhost:9000", "MEDUSA_USERNAME": "...", "MEDUSA_PASSWORD": "..." } } } }
 ```
 
----
+## Connecting
 
-## ▶️ Usage
+- claude.ai: Settings, Connectors, Add custom connector, enter the `MCP_PUBLIC_URL`, then sign in with a Medusa admin account.
+- Claude Code: `claude mcp add --transport http medusa https://example.com/mcp`, then `/mcp` to authenticate.
 
-Start the server:
+## Updating the API spec
 
-```bash
-npm start
+`oas/admin.json` and `oas/store.json` are generated from Medusa's published OpenAPI specs and match the Medusa version in production:
+
+```sh
+npm run update-oas -- 2.16.0
 ```
 
-Test using the MCP Inspector:
+## Security notes
 
-```bash
-npx @modelcontextprotocol/inspector ./dist/index.js
-```
+- Sessions slide while used: access tokens last an hour, refresh tokens rotate, and each refresh also renews the Medusa JWT, so an active session lasts roughly as long as it is used. If a client sits idle for longer than the Medusa JWT lifetime (1 day by default), the next refresh fails and the user must reconnect.
+- Deleting an admin user in Medusa ends their MCP access within an hour: the next refresh fails and the grant is dropped.
+- Dynamic client registration is open, so redirect URIs are restricted to `MCP_ALLOWED_REDIRECT_HOSTS` to stop phishing via lookalike clients. The sign-in page shows the client name and the redirect host.
+- Sign-in attempts are limited to 10 failures per 15 minutes per IP.
 
-> **Note:** Restart the Inspector and your browser after each rebuild.
+## Development
 
----
-
-## 🛠️ Generating a Claude Skill from this MCP server
-
-You can convert this MCP server into a Claude Skill using the `mcp-to-skill.py` script from the [`mcp-to-skill-converter` project](https://github.com/GBSOSS/-mcp-to-skill-converter/blob/main/mcp_to_skill.py), which is included in this repo as `mcp-to-skill.py`.
-
-1. **Build the MCP server** (so the command in the config works):
-
-   ```bash
-   npm run build
-   ```
-
-2. **Ensure Python and the `mcp` package are available**:
-
-   ```bash
-   pip install mcp
-   ```
-
-3. **Generate a Skill for this server** using the provided `mcp-to-skill.json` config:
-
-   ```bash
-   python mcp-to-skill.py --mcp-config mcp-to-skill.json --output-dir ./skills/medusa-mcp
-   ```
-
-   This will create:
-   - `SKILL.md` – instructions for Claude  
-   - `executor.py` – MCP communication handler  
-   - `mcp-config.json` – MCP server configuration  
-   - `package.json` – minimal dependencies for the skill
-
-4. **Install the Skill for Claude**:
-
-   ```bash
-   cd skills/medusa-mcp
-   pip install mcp
-   cp -r . ~/.claude/skills/medusa-mcp
-   ```
-
-Claude will automatically discover the new Skill on next startup.
-
----
-
-## 🌍 Environment Variables
-
-| Variable              | Description                          |
-|-----------------------|--------------------------------------|
-| `MEDUSA_BACKEND_URL`  | Your Medusa backend URL              |
-| `PUBLISHABLE_KEY`     | Your Medusa publishable API key      |
-| `MEDUSA_USERNAME`     | Medusa admin username (for admin)    |
-| `MEDUSA_PASSWORD`     | Medusa admin password (for admin)    |
-
-Server runs at: [http://localhost:3000](http://localhost:3000)
-
----
-
-## 🧠 Architecture Diagram
-
-Here's how the `medusa-mcp` server fits into a typical setup with Medusa JS and external systems:
-
-```
-
-       +-------------------------+
-       |     AI Assistant /      |
-       |     LLM / Automation    |
-       +-----------+-------------+
-                   |
-                   v
-    +--------------+--------------+
-    |     MCP Server (medusa-mcp) |
-    |-----------------------------|
-    | - JSON-RPC Communication    |
-    | - AI-Ready Interface        |
-    | - Plugin Support            |
-    +------+----------------------+
-                   |                             
-                   +
-                   |                                                         
-                   v                                                         
-         +-------------------+
-         | Medusa Backend    |
-         | (Products, Orders)|
-         +-------------------+
-                   |
-                   |
-                   v
-           +--------------+
-           | Medusa Store |
-           | Frontend     |
-           +--------------+
-                   |
-                   |
-                   v
-      +-------------------------+
-      | External Services / API |
-      | (e.g., Payments, Email) |
-      +-------------------------+
-```
-
-
-## 🧪 Customization
-
-To tailor the server to your Medusa setup:
-
-> Replace `admin.json` and `store.json` with your own OAS definitions for fine-grained control.
-
-- Replace the OpenAPI schemas in the `oas/` folder:
-  - `admin.json` – Admin endpoints
-  - `store.json` – Storefront endpoints
-
-Use the [`@medusajs/medusa-oas-cli`](https://www.npmjs.com/package/@medusajs/medusa-oas-cli) to regenerate these files.
-
-You can also **fork this project** to build your own custom MCP-powered Medusa integration.
-
----
-
-## 🤝 Contributing
-
-We welcome contributions! Please see our [CONTRIBUTING.md](CONTRIBUTING.md) guide.
-
----
-
-## 📄 License
-
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+`npm run dev`, `npm test`, `npm run lint`, `npm run typecheck`. MIT licensed.
