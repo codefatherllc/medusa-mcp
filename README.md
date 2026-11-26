@@ -6,7 +6,39 @@ Forked from [SGFGOV/medusa-mcp](https://github.com/SGFGOV/medusa-mcp), maintaine
 
 ## Tools
 
-Four generic tools instead of one per route (the full API would be ~165 KB of tool definitions):
+Two layers: shop tools for day-to-day work, and generic tools that reach every Admin and Store route.
+
+### Shop tools
+
+Task-level tools that hide the raw API. Every storefront of the backend is a sales channel tagged `metadata.brand` (here `vapekitchen` and `umyjwoz`); tools take `brand` to scope to one and resolve it from the channels, so nothing brand-specific is hard-coded. Write tools **preview by default** and change nothing until called again with `apply: true`.
+
+| Tool | Purpose | Hint |
+| --- | --- | --- |
+| `shop_overview` | Dashboard per shop: product counts, description/image/stock problems, orders and revenue for the last N days, the work queue (to fulfill, to ship, unpaid) | read-only |
+| `shop_find_products` | Search and audit products: brands, categories, base prices, stock per variant, detected issues; filter by `issue` for a work list; `include_description` adds full text, options and metadata for bulk rewriting | read-only |
+| `shop_get_product` | One product by id, handle or SKU: description, lead sentence, issues, metadata, every price with rules, stock per location | read-only |
+| `shop_update_products` | Title, subtitle, description, status, metadata for up to 50 products; checks descriptions; metadata merged, `null` removes a key | destructive |
+| `shop_set_prices` | Base price by SKU, variant id or whole product: new amount or percent; keeps region prices, tiers and price lists | destructive |
+| `shop_stock_report` | Variants at or below a stock threshold, lowest first | read-only |
+| `shop_set_stock` | Set or adjust stocked quantity by SKU at a location; warns below reserved | destructive |
+| `shop_list_orders` | Compact order rows; views `to_fulfill`, `to_ship`, `unpaid`, `open`; date, status and text filters | read-only |
+| `shop_get_order` | One order by id or number: items with fulfilled/shipped counts, addresses, pickup data, payments, fulfillments, tracking, next actions | read-only |
+| `shop_order_action` | `capture_payment`, `refund`, `fulfill`, `generate_label` (InPost/DHL, billable), `mark_shipped`, `mark_delivered`, `cancel_fulfillment`, `cancel_order`, `complete_order` | destructive |
+
+Product descriptions are plain text on both storefronts (printed with line breaks kept), and the same text is the meta description, `og:description`, JSON-LD and feed text. `shop_update_products` therefore rejects HTML and flags Markdown, short or overlong text, a lead sentence over 160 characters, Polish text without diacritics and descriptions duplicated in the batch; its tool description carries the writing guide (`src/shop/content.ts`).
+
+Price changes replace the variant's price set in Medusa, so `shop_set_prices` resends every existing price (with its rules and quantity tiers) and changes only the base price of the given currency. Price-list prices are excluded from the payload and stay untouched.
+
+Typical flows:
+
+- Descriptions: `shop_find_products {"brand":"umyjwoz","issue":"any_content","include_description":true,"limit":20}` → write the texts → `shop_update_products {"updates":[...]}` (preview) → same with `"apply":true`.
+- Delivery: `shop_set_stock {"changes":[{"sku":"SKU-123","adjust":24}]}` → `"apply":true`.
+- Repricing: `shop_set_prices {"changes":[{"product":"product-handle","percent":8}]}` → `"apply":true`.
+- Shipping: `shop_list_orders {"view":"to_fulfill"}` → `shop_order_action {"order":"1042","action":"fulfill"}` → `generate_label` → `mark_shipped`.
+
+### Generic tools
+
+Four tools cover the whole API instead of one per route (the full API would be ~165 KB of tool definitions):
 
 | Tool | Purpose | Hint |
 | --- | --- | --- |
@@ -17,7 +49,7 @@ Four generic tools instead of one per route (the full API would be ~165 KB of to
 
 Operation ids are namespaced: `AdminGetProducts`, `StoreGetProducts`. A raw `path` must start with `/admin/` or `/store/`, so custom routes work too. Reads and writes are separate tools so a client can auto-approve `run_query` and confirm `run_mutation`.
 
-Admin calls use the signed-in user's Medusa JWT. Store calls send `x-publishable-api-key` (the `publishable_key` input, else `MEDUSA_PUBLISHABLE_KEY`). Responses over 100 000 characters are truncated. Every call is audit-logged (time, user, tool, method, path, status, duration); query values and bodies are never logged.
+Admin calls use the signed-in user's Medusa JWT. Store calls send `x-publishable-api-key` (the `publishable_key` input, else `MEDUSA_PUBLISHABLE_KEY`). Responses over 100 000 characters are truncated. Every call is audit-logged (time, user, tool, method, path, status, duration), one line per Medusa request for the shop tools; query values and bodies are never logged.
 
 ## How auth works (http mode)
 
@@ -86,6 +118,23 @@ npm run update-oas -- 2.16.0
 - Deleting an admin user in Medusa ends their MCP access within an hour: the next refresh fails and the grant is dropped.
 - Dynamic client registration is open, so redirect URIs are restricted to `MCP_ALLOWED_REDIRECT_HOSTS` to stop phishing via lookalike clients. The sign-in page shows the client name and the redirect host.
 - Sign-in attempts are limited to 10 failures per 15 minutes per IP.
+
+## Shop CLI
+
+The shop tools also run from a terminal, with the same JSON inputs, signing in with `MEDUSA_USERNAME` / `MEDUSA_PASSWORD`:
+
+```sh
+npm run build
+export MEDUSA_BACKEND_URL=https://vapekitchen.pl/api MEDUSA_USERNAME=... MEDUSA_PASSWORD=...
+node dist/cli.js help
+node dist/cli.js overview '{"days":30}'
+node dist/cli.js find-products '{"brand":"umyjwoz","issue":"missing_description"}'
+node dist/cli.js set-prices '{"changes":[{"sku":"ABC-1","amount":24.99}]}'               # preview
+node dist/cli.js set-prices '{"changes":[{"sku":"ABC-1","amount":24.99}],"apply":true}'  # write
+node dist/cli.js list-orders '{"view":"to_fulfill"}'
+```
+
+Commands: `overview`, `find-products`, `get-product`, `update-products`, `set-prices`, `stock-report`, `set-stock`, `list-orders`, `get-order`, `order-action`. Unknown input keys are rejected. `SHOP_VERBOSE=1` logs each API call to stderr. In the production container: `docker compose exec -e MEDUSA_USERNAME=... -e MEDUSA_PASSWORD=... mcp node dist/cli.js overview`.
 
 ## Development
 

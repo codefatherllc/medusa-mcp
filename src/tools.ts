@@ -3,6 +3,8 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { type Catalog, type Method, type Operation, describeOperation, searchOperations } from "./oas.js";
 import { type MedusaClientConfig, callMedusa, errorPayload, truncate } from "./medusa.js";
+import { createShopClient } from "./shop/client.js";
+import { SHOP_INSTRUCTIONS, SHOP_TOOLS, type ShopTool } from "./shop/registry.js";
 
 export interface Session {
     email: string;
@@ -19,7 +21,9 @@ export interface ToolDeps {
 
 const INSTRUCTIONS = `Tools for the Medusa v2 Admin and Store REST APIs.
 
-Workflow: search_operations (keywords) -> describe_operation (parameters and body schema) -> run_query for reads (GET) or run_mutation for writes (POST/DELETE).
+${SHOP_INSTRUCTIONS}
+
+Generic workflow: search_operations (keywords) -> describe_operation (parameters and body schema) -> run_query for reads (GET) or run_mutation for writes (POST/DELETE).
 Operation ids are namespaced: AdminGetProducts, StoreGetProducts. Path parameters go in path_params, filters in query, JSON payloads in body.
 Without an operation_id you can call any route, including custom ones, by passing path (must start with /admin/ or /store/).
 
@@ -114,6 +118,37 @@ async function execute(deps: ToolDeps, tool: string, readOnly: boolean, input: C
     }
 }
 
+async function executeShop(deps: ToolDeps, tool: ShopTool, input: unknown, authInfo: unknown): Promise<CallToolResult> {
+    const startedAt = Date.now();
+    let session: Session | undefined;
+    try {
+        session = await deps.resolveSession(authInfo);
+        if (!session.token) return fail("No Medusa session token available.");
+        const email = session.email;
+        const client = createShopClient(deps.medusa, session.token, (method, path, status, ms) =>
+            deps.audit([new Date().toISOString(), email, tool.name, method, path, status, `${ms}ms`].join(" ")),
+        );
+        return text(truncate(JSON.stringify(await tool.run(client, input as never))));
+    } catch (error) {
+        deps.audit(auditLine(session, tool.name, undefined, "ERR", startedAt));
+        return fail((error as Error).message);
+    }
+}
+
+function registerShopTools(server: McpServer, deps: ToolDeps): void {
+    for (const tool of SHOP_TOOLS) {
+        server.registerTool(
+            tool.name,
+            {
+                description: tool.description,
+                inputSchema: tool.shape,
+                annotations: tool.readOnly ? { readOnlyHint: true } : { destructiveHint: true },
+            },
+            async (input: unknown, extra: { authInfo?: unknown }) => executeShop(deps, tool, input, extra.authInfo),
+        );
+    }
+}
+
 export function createMcpServer(deps: ToolDeps): McpServer {
     const server = new McpServer({ name: deps.serverName, version: "2.0.0" }, { instructions: INSTRUCTIONS });
 
@@ -170,5 +205,6 @@ export function createMcpServer(deps: ToolDeps): McpServer {
         async (input, extra) => execute(deps, "run_mutation", false, input, extra.authInfo),
     );
 
+    registerShopTools(server, deps);
     return server;
 }

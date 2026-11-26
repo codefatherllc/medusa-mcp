@@ -10,6 +10,7 @@ import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } fr
 import { MemoryStore } from "../src/auth/store.ts";
 import { createApp } from "../src/http.ts";
 import { loadCatalog } from "../src/oas.ts";
+import { SHOP_TOOLS } from "../src/shop/registry.ts";
 
 const EMAIL = "admin@example.com";
 const PASSWORD = "correct horse";
@@ -228,7 +229,12 @@ describe("oauth + mcp over http", () => {
     it("signs in through the SDK client and calls the tools", async () => {
         const client = await connectedClient(new TestOAuthProvider());
         const tools = await client.listTools();
-        assert.deepEqual(tools.tools.map((t) => t.name).sort(), ["describe_operation", "run_mutation", "run_query", "search_operations"]);
+        assert.deepEqual(
+            tools.tools.map((t) => t.name).sort(),
+            ["describe_operation", "run_mutation", "run_query", "search_operations", ...SHOP_TOOLS.map((tool) => tool.name)].sort(),
+        );
+        const readOnly = new Set(tools.tools.filter((t) => t.annotations?.readOnlyHint).map((t) => t.name));
+        assert.ok(readOnly.has("shop_overview") && !readOnly.has("shop_set_prices"));
         assert.equal(tools.tools.find((t) => t.name === "run_query")?.annotations?.readOnlyHint, true);
         assert.equal(tools.tools.find((t) => t.name === "run_mutation")?.annotations?.destructiveHint, true);
         assert.match(client.getInstructions() ?? "", /search_operations/);
