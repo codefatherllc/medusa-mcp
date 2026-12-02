@@ -107,6 +107,26 @@ Stdio client config:
 - claude.ai: Settings, Connectors, Add custom connector, enter the `MCP_PUBLIC_URL`, then sign in with a Medusa admin account.
 - Claude Code: `claude mcp add --transport http medusa https://example.com/mcp`, then `/mcp` to authenticate.
 
+### VapeKitchen operations
+
+The live connector runs at `https://vapekitchen.pl/mcp` through the VapeKitchen nginx.
+
+- In claude.ai, open Settings → Connectors → Add custom connector and enter `https://vapekitchen.pl/mcp`.
+- In Claude Code, run `claude mcp add --transport http vapekitchen https://vapekitchen.pl/mcp` and open `/mcp` to authenticate.
+
+Sign in with your Medusa admin email and password. OAuth uses dynamic client registration and
+PKCE. The server calls Medusa with each user's JWT and loads the redirect host allowlist from
+`MCP_ALLOWED_REDIRECT_HOSTS` in the app Compose file. Follow the [security notes](#security-notes)
+for session expiry and revocation.
+
+The [Shop CLI](#shop-cli) also runs inside the deployed container. From the `vapekitchen-app`
+host checkout, pass your Medusa credentials as environment variables and use the same JSON inputs.
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.production exec \
+  -e MEDUSA_USERNAME -e MEDUSA_PASSWORD mcp node dist/cli.js overview '{"days":7}'
+```
+
 ## Updating the API spec
 
 `oas/admin.json` and `oas/store.json` are generated from Medusa's published OpenAPI specs and match the Medusa version in production:
