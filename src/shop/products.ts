@@ -11,14 +11,16 @@ import {
 import { type Body, type ShopClient, ShopError, seg } from "./client.js";
 import { BLOCKING_ISSUES, type IssueCode, descriptionIssues, duplicateDescriptions, leadSentence, normalizeText } from "./content.js";
 import { inventoryBySku, loadLocations, locationLevels } from "./inventory.js";
+import { PLACEMENT_CODES, type PlacementIssue, loadPlacement } from "./placement.js";
 import { type PlanRow, duplicateKeys, errorMessage, planResult } from "./plan.js";
 
-export type ProductIssue = IssueCode | "out_of_stock" | "low_stock";
-export type IssueFilter = ProductIssue | "any_content";
+export type ProductIssue = IssueCode | "out_of_stock" | "low_stock" | PlacementIssue;
+export type IssueFilter = ProductIssue | "any_content" | "any_placement";
 
 export const PRODUCT_STATUSES = ["published", "draft", "proposed", "rejected"] as const;
 
 const STOCK_ISSUES: ReadonlySet<ProductIssue> = new Set(["out_of_stock", "low_stock"]);
+const PLACEMENT_ISSUES: ReadonlySet<ProductIssue> = new Set(PLACEMENT_CODES);
 
 export interface FindProductsInput {
     q?: string;
@@ -74,7 +76,8 @@ function summarize(product: RawProduct, channels: Channel[], stock: Map<string, 
 
 function matchesIssue(issues: ProductIssue[], filter: IssueFilter | undefined): boolean {
     if (!filter) return true;
-    if (filter === "any_content") return issues.some((issue) => !STOCK_ISSUES.has(issue));
+    if (filter === "any_content") return issues.some((issue) => !STOCK_ISSUES.has(issue) && !PLACEMENT_ISSUES.has(issue));
+    if (filter === "any_placement") return issues.some((issue) => PLACEMENT_ISSUES.has(issue));
     return issues.includes(filter);
 }
 
@@ -86,13 +89,16 @@ export async function findProducts(client: ShopClient, input: FindProductsInput)
     if (input.brand) query.sales_channel_id = [findChannel(channels, input.brand).id];
     if (input.category) query.category_id = [(await resolveCategory(client, input.category)).id];
     const products = await loadProducts(client, query, input.include_description ? PRODUCT_DETAIL_FIELDS : undefined);
-    const stock = await variantStock(client, products.flatMap((product) => (product.variants ?? []).map((variant) => variant.id)));
+    const [stock, placement] = await Promise.all([
+        variantStock(client, products.flatMap((product) => (product.variants ?? []).map((variant) => variant.id))),
+        loadPlacement(client),
+    ]);
     const duplicates = duplicateDescriptions(products);
     const threshold = input.low_stock_threshold ?? 3;
 
     const issueCounts: Partial<Record<ProductIssue, number>> = {};
     const rows = products.flatMap((product) => {
-        const issues = [...contentIssues(product, duplicates), ...stockIssues(product, stock, threshold)];
+        const issues = [...contentIssues(product, duplicates), ...stockIssues(product, stock, threshold), ...(placement.get(product.id) ?? [])];
         for (const issue of issues) issueCounts[issue] = (issueCounts[issue] ?? 0) + 1;
         return matchesIssue(issues, input.issue) ? [{ product, issues }] : [];
     });
@@ -110,9 +116,10 @@ export async function findProducts(client: ShopClient, input: FindProductsInput)
 export async function getProduct(client: ShopClient, input: { product: string }) {
     const [channels, product, locations] = await Promise.all([loadChannels(client), resolveProduct(client, input.product), loadLocations(client)]);
     const variants = product.variants ?? [];
-    const [stock, items] = await Promise.all([
+    const [stock, items, placement] = await Promise.all([
         variantStock(client, variants.map((variant) => variant.id)),
         inventoryBySku(client, variants.flatMap((variant) => (variant.sku ? [variant.sku] : []))),
+        loadPlacement(client, product.id),
     ]);
     const description = product.description ?? "";
     return {
@@ -132,7 +139,7 @@ export async function getProduct(client: ShopClient, input: { product: string })
         description,
         description_chars: description.trim().length,
         lead_sentence: description ? leadSentence(description) : null,
-        issues: [...contentIssues(product, new Set()), ...stockIssues(product, stock, 3)],
+        issues: [...contentIssues(product, new Set()), ...stockIssues(product, stock, 3), ...(placement.get(product.id) ?? [])],
         variants: variants.map((variant) => ({
             id: variant.id,
             sku: variant.sku ?? null,

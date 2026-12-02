@@ -11,7 +11,7 @@ import { orderAction } from "../src/shop/orders.ts";
 import { parseSince } from "../src/shop/orders.ts";
 import type { RawPrice } from "../src/shop/catalog.ts";
 import { buildPricePayload, newAmount, setPrices } from "../src/shop/pricing.ts";
-import { findProducts, updateProducts } from "../src/shop/products.ts";
+import { findProducts, getProduct, updateProducts } from "../src/shop/products.ts";
 import { SHOP_TOOLS } from "../src/shop/registry.ts";
 import { createMcpServer } from "../src/tools.ts";
 import { loadCatalog } from "../src/oas.ts";
@@ -54,7 +54,7 @@ const POLISH = "Szampon samochodowy o neutralnym pH, bezpieczny dla wosków i po
 
 beforeEach(() => {
     calls.length = 0;
-    routes = { "GET /admin/sales-channels": () => CHANNELS };
+    routes = { "GET /admin/sales-channels": () => CHANNELS, "GET /admin/product-placement": () => ({ issues: [], checked: 0 }) };
 });
 
 describe("description checks", () => {
@@ -273,6 +273,32 @@ describe("shop_find_products", () => {
     it("rejects an unknown brand with the available ones", async () => {
         await assert.rejects(findProducts(await client(), { brand: "nope" }), /Available: vapekitchen, umyjwoz/);
     });
+
+    it("adds placement codes and keeps them out of any_content", async () => {
+        routes["GET /admin/products"] = () => ({
+            products: [
+                { id: "prod_a", title: "A", handle: "a", status: "published", description: POLISH, thumbnail: "/a.jpg", sales_channels: [{ id: "sc_vk" }], variants: [] },
+                { id: "prod_b", title: "B", handle: "b", status: "published", description: "", thumbnail: "/b.jpg", sales_channels: [{ id: "sc_vk" }], variants: [] },
+            ],
+            count: 2,
+        });
+        routes["GET /admin/product-placement"] = () => ({ issues: [{ product_id: "prod_a", title: "A", handle: "a", codes: ["no_category", "category_outside_shop"] }], checked: 2 });
+        const placed = await findProducts(await client(), { issue: "any_placement" });
+        assert.deepEqual(placed.products.map((product) => product.id), ["prod_a"]);
+        assert.deepEqual(placed.products[0].issues, ["no_category", "category_outside_shop"]);
+        assert.deepEqual(placed.issue_counts, { no_category: 1, category_outside_shop: 1, missing_description: 1 });
+        assert.deepEqual((await findProducts(await client(), { issue: "no_category" })).products.map((product) => product.id), ["prod_a"]);
+        assert.deepEqual((await findProducts(await client(), { issue: "any_content" })).products.map((product) => product.id), ["prod_b"]);
+    });
+});
+
+describe("shop_get_product", () => {
+    it("reports the product's own placement codes", async () => {
+        routes["GET /admin/products/prod_a"] = () => ({ product: { id: "prod_a", title: "A", handle: "a", status: "published", description: POLISH, thumbnail: "/a.jpg", sales_channels: [], variants: [] } });
+        routes["GET /admin/stock-locations"] = () => ({ stock_locations: [] });
+        routes["GET /admin/product-placement"] = (query) => ({ issues: query.product_id === "prod_a" ? [{ product_id: "prod_a", title: "A", handle: "a", codes: ["no_channel"] }] : [], checked: 1 });
+        assert.deepEqual((await getProduct(await client(), { product: "prod_a" })).issues, ["no_channel"]);
+    });
 });
 
 describe("shop_order_action", () => {
@@ -337,5 +363,7 @@ describe("registration and CLI", () => {
         assert.throws(() => parseInput(tool, '{"changes":[],"aply":true}'), /Invalid input/);
         assert.throws(() => parseInput(tool, "{oops"), /must be JSON/);
         assert.equal(findCommand("shop_overview")?.command, "overview");
+        assert.doesNotThrow(() => parseInput(findCommand("find-products")!, '{"issue":"any_placement"}'));
+        assert.doesNotThrow(() => parseInput(findCommand("find-products")!, '{"issue":"category_outside_shop"}'));
     });
 });

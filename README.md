@@ -15,7 +15,7 @@ Task-level tools that hide the raw API. Every storefront of the backend is a sal
 | Tool | Purpose | Hint |
 | --- | --- | --- |
 | `shop_overview` | Dashboard per shop: product counts, description/image/stock problems, orders and revenue for the last N days, the work queue (to fulfill, to ship, unpaid) | read-only |
-| `shop_find_products` | Search and audit products: brands, categories, base prices, stock per variant, detected issues; filter by `issue` for a work list; `include_description` adds full text, options and metadata for bulk rewriting | read-only |
+| `shop_find_products` | Search and audit products: brands, categories, base prices, stock per variant, detected issues (content, stock, placement); filter by `issue` for a work list; `include_description` adds full text, options and metadata for bulk rewriting | read-only |
 | `shop_get_product` | One product by id, handle or SKU: description, lead sentence, issues, metadata, every price with rules, stock per location | read-only |
 | `shop_update_products` | Title, subtitle, description, status, metadata for up to 50 products; checks descriptions; metadata merged, `null` removes a key | destructive |
 | `shop_set_prices` | Base price by SKU, variant id or whole product: new amount or percent; keeps region prices, tiers and price lists | destructive |
@@ -25,6 +25,8 @@ Task-level tools that hide the raw API. Every storefront of the backend is a sal
 | `shop_get_order` | One order by id or number: items with fulfilled/shipped counts, addresses, pickup data, payments, fulfillments, tracking, next actions | read-only |
 | `shop_order_action` | `capture_payment`, `refund`, `fulfill`, `generate_label` (InPost/DHL, billable), `mark_shipped`, `mark_delivered`, `cancel_fulfillment`, `cancel_order`, `complete_order` | destructive |
 
+A product belongs to exactly one shop and to categories below that shop's root category. `shop_find_products` and `shop_get_product` report the ones that do not with four placement codes among the issues: `no_channel` (in no shop), `multiple_channels` (in several shops), `no_category`, and `category_outside_shop` (a category that is not below its shop's root). The check is the backend's, not repeated here: both tools read `GET /admin/product-placement`, so the backend must have that route, and both fail when it does not. `issue: "any_placement"` is the work list; a product in no shop only shows when `brand` is omitted. `any_content` matches content issues only, neither stock nor placement.
+
 Product descriptions are plain text on both storefronts (printed with line breaks kept), and the same text is the meta description, `og:description`, JSON-LD and feed text. `shop_update_products` therefore rejects HTML and flags Markdown, short or overlong text, a lead sentence over 160 characters, Polish text without diacritics and descriptions duplicated in the batch; its tool description carries the writing guide (`src/shop/content.ts`).
 
 Price changes replace the variant's price set in Medusa, so `shop_set_prices` resends every existing price (with its rules and quantity tiers) and changes only the base price of the given currency. Price-list prices are excluded from the payload and stay untouched.
@@ -32,6 +34,7 @@ Price changes replace the variant's price set in Medusa, so `shop_set_prices` re
 Typical flows:
 
 - Descriptions: `shop_find_products {"brand":"umyjwoz","issue":"any_content","include_description":true,"limit":20}` → write the texts → `shop_update_products {"updates":[...]}` (preview) → same with `"apply":true`.
+- Placement: `shop_find_products {"issue":"any_placement"}` → fix the sales channel or categories of each product in the admin (the shop tools do not change them).
 - Delivery: `shop_set_stock {"changes":[{"sku":"SKU-123","adjust":24}]}` → `"apply":true`.
 - Repricing: `shop_set_prices {"changes":[{"product":"product-handle","percent":8}]}` → `"apply":true`.
 - Shipping: `shop_list_orders {"view":"to_fulfill"}` → `shop_order_action {"order":"1042","action":"fulfill"}` → `generate_label` → `mark_shipped`.

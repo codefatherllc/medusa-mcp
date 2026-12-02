@@ -4,6 +4,7 @@ import { DESCRIPTION_GUIDE } from "./content.js";
 import { setStock, stockReport } from "./inventory.js";
 import { ORDER_ACTIONS, ORDER_VIEWS, getOrder, listOrders, orderAction } from "./orders.js";
 import { shopOverview } from "./overview.js";
+import { PLACEMENT_CODES } from "./placement.js";
 import { setPrices } from "./pricing.js";
 import { PRODUCT_STATUSES, findProducts, getProduct, updateProducts } from "./products.js";
 
@@ -35,6 +36,8 @@ const ISSUES = [
     "no_thumbnail",
     "out_of_stock",
     "low_stock",
+    "any_placement",
+    ...PLACEMENT_CODES,
 ] as const;
 
 export const SHOP_TOOLS: ShopTool[] = [
@@ -55,7 +58,7 @@ export const SHOP_TOOLS: ShopTool[] = [
         name: "shop_find_products",
         command: "find-products",
         description:
-            "Search and audit products. Compact rows: brands, categories, base prices, stock per variant and detected issues. Filter by issue to get a work list (e.g. missing_description, any_content, low_stock). include_description adds the full text, options and metadata needed to rewrite descriptions in bulk.",
+            "Search and audit products. Compact rows: brands, categories, base prices, stock per variant and detected issues. Filter by issue to get a work list (e.g. missing_description, any_content, low_stock), or any_placement for products filed in no shop, several shops, no category or another shop's category (a product in no shop only shows when brand is omitted). include_description adds the full text, options and metadata needed to rewrite descriptions in bulk.",
         shape: {
             q: z.string().optional().describe("Free text search (title, handle, SKU...)."),
             brand,

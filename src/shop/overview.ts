@@ -86,6 +86,7 @@ export async function shopOverview(client: ShopClient, input: OverviewInput) {
         hints: [
             "shop_list_orders view=to_fulfill / to_ship lists the work queue.",
             "shop_find_products issue=any_content lists products whose descriptions need work.",
+            "shop_find_products issue=any_placement lists products filed in the wrong place.",
             "shop_stock_report lists low and out-of-stock variants.",
         ],
     };

@@ -9,7 +9,7 @@ MCP server for Medusa v2 (Admin + Store APIs). Remote http mode with OAuth 2.1, 
 - `src/oas.ts` catalog from `oas/*.json`: search, describe (param summaries, body deref with cycle guard and size cap)
 - `src/medusa.ts` fetch client (path substitution, qs query, body, auth headers, truncation); `src/medusa-auth.ts` login/refresh/me + JWT times
 - `src/tools.ts` MCP server: the four generic tools, the shop tools from `src/shop/registry.ts`, instructions, audit log
-- `src/shop/` task-level shop tools (one Medusa client per call, `client.ts`): `registry.ts` (names, zod inputs, CLI command names), `overview.ts`, `products.ts` + `content.ts` (description checks and writing guide), `pricing.ts`, `inventory.ts`, `orders.ts`, `channels.ts` (brand = sales channel `metadata.brand`), `catalog.ts` (shared product/variant/price loading)
+- `src/shop/` task-level shop tools (one Medusa client per call, `client.ts`): `registry.ts` (names, zod inputs, CLI command names), `overview.ts`, `products.ts` + `content.ts` (description checks and writing guide), `pricing.ts`, `inventory.ts`, `orders.ts`, `channels.ts` (brand = sales channel `metadata.brand`), `catalog.ts` (shared product/variant/price loading), `placement.ts` (placement codes read from the backend's `GET /admin/product-placement` check, never recomputed here)
 - `src/cli.ts` the same shop tools as a CLI (`node dist/cli.js <command> '<json>'`)
 - `src/http.ts` express app: SDK OAuth handlers under `basePath`, discovery docs, stateless MCP endpoint
 - `src/auth/provider.ts` `OAuthServerProvider` backed by Medusa login; `store.ts` Redis/Memory; `login-page.ts`
