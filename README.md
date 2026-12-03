@@ -116,11 +116,11 @@ The live connector runs at `https://vapekitchen.pl/mcp` through the VapeKitchen 
 
 Sign in with your Medusa admin email and password. OAuth uses dynamic client registration and
 PKCE. The server calls Medusa with each user's JWT and loads the redirect host allowlist from
-`MCP_ALLOWED_REDIRECT_HOSTS` in the app Compose file. Follow the [security notes](#security-notes)
+`MCP_ALLOWED_REDIRECT_HOSTS` in `vapekitchen-app/vapekitchen/docker-compose.prod.yml`. Follow the [security notes](#security-notes)
 for session expiry and revocation.
 
-The [Shop CLI](#shop-cli) also runs inside the deployed container. From the `vapekitchen-app`
-host checkout, pass your Medusa credentials as environment variables and use the same JSON inputs.
+The [Shop CLI](#shop-cli) also runs inside the deployed container. From the host checkout of
+`vapekitchen-app/vapekitchen` (`/home/debian/vapekitchen/app`), pass your Medusa credentials as environment variables and use the same JSON inputs.
 
 ```bash
 docker compose -f docker-compose.prod.yml --env-file .env.production exec \
